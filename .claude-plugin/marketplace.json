@@ -1,0 +1,5 @@
+{
+  "name": "claude-termite",
+  "owner": { "name": "Blair Jordan" },
+  "plugins": [{ "name": "termite", "source": "./" }]
+}
