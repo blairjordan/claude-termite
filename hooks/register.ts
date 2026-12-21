@@ -123,7 +123,14 @@ async function show(
       diagram,
     }
   } catch (error) {
-    return { isShown: false, reason: reasonOf(error) }
+    // The terminal is refused while a remote client drives the session:
+    // naming who is attached says whether that is why.
+    const surfaces = (await $.session.surfaces()).join(', ') || 'none'
+
+    return {
+      isShown: false,
+      reason: `${reasonOf(error)}; attached surfaces: ${surfaces}`,
+    }
   }
 }
 
