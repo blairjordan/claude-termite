@@ -2,11 +2,12 @@
 
 A Claude Code plugin: diagrams Claude draws that you walk with the arrow keys.
 
-Ask Claude to show a flow, an entity relationship diagram or a service
-architecture. The plugin gives Claude a `show` tool; a call opens the
-[termite](https://github.com/blairjordan/termite) viewer full screen in your
-terminal. Arrow keys move between nodes, a panel shows the selected node's
-detail, Enter picks a node and hands it back to Claude, and `q` closes.
+Ask Claude to show anything you can draw as boxes and arrows: a flow, a state
+machine, a dependency graph, a database schema, a service architecture, a
+decision tree, a family tree. The plugin gives Claude a `show` tool; a call
+opens the [termite](https://github.com/blairjordan/termite) viewer full screen
+in your terminal. Arrow keys move between nodes, a panel shows the selected
+node's detail, Enter picks a node and hands it back to Claude, and `q` closes.
 `/termite` opens the last diagram again, and `/termite file.json` opens a
 diagram file.
 
