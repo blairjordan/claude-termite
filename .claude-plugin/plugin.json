@@ -1,5 +1,5 @@
 {
   "name": "termite",
-  "version": "0.1.1",
-  "description": "Diagrams Claude draws that you walk with the arrow keys, in a full-screen terminal viewer"
+  "version": "0.2.0",
+  "description": "Diagrams Claude draws in the conversation, and a full-screen viewer to walk them with the arrow keys"
 }
