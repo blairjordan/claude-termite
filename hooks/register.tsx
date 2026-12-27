@@ -1,4 +1,4 @@
-import type { EngineInterface, Register } from 'claude-code'
+import type { Elements, EngineInterface, Register } from 'claude-code'
 
 const TOOL = 'mcp__termite__show'
 // The viewer is a separate program on the PATH: a Rust binary that lays the
@@ -7,16 +7,16 @@ const VIEWER = 'termite'
 const INSTALL = 'cargo install --git https://github.com/blairjordan/termite'
 
 const DESCRIPTION = [
-  'Shows the person a diagram they walk with the arrow keys: a flow, an entity',
+  'Shows the person a diagram in the conversation: a flow, an entity',
   'relationship diagram, a service architecture, a state machine, a dependency',
   'graph. Call it when they ask to see, show, draw, map or visualise how things',
-  'connect, instead of drawing boxes in text. It opens a full-screen viewer in',
-  'their terminal and returns when they close it, saying which node they',
-  'picked. Give every node a short label, a kind (service, database, table,',
-  'queue, client, external, decision, step) and a detail of one to three',
-  'sentences, which the viewer shows beside the selected node. Give a table its',
-  'columns as rows. Keep to about 25 nodes: split a larger system into several',
-  'diagrams.',
+  'connect, instead of drawing boxes in text. It returns at once. In a narrow',
+  'terminal a large diagram is drawn with less in it. The person types /termite',
+  'to walk the whole diagram full screen with the arrow keys. Give every node a',
+  'short label, a kind (service, database, table, queue, client, external,',
+  'decision, step) and a detail of one to three sentences, which only the',
+  'full-screen viewer shows, beside the selected node. Give a table its columns',
+  'as rows. Keep to about 25 nodes: split a larger system into several diagrams.',
 ].join(' ')
 
 const SCHEMA = {
@@ -69,17 +69,31 @@ const SCHEMA = {
     },
     select: {
       type: 'string',
-      description: 'The id of the node selected when the viewer opens.',
+      description:
+        'The id of a node to highlight, such as where things stand now.',
     },
   },
 }
 
 type DiagramNode = { id: string; label?: string }
-type Diagram = { title?: string; nodes: DiagramNode[] }
+type Diagram = { title?: string; nodes: DiagramNode[]; select?: string }
 type Outcome = { action: 'pick' | 'close'; selected: string }
 type Shown =
   | { isShown: true; outcome: Outcome; diagram: Diagram }
   | { isShown: false; reason: string }
+
+/** What `termite print --json` writes. */
+type Run = { text: string; color?: string; bold?: boolean }
+type Drawing = { form: 'full' | 'compact' | 'list'; lines: Run[][] }
+
+// Cells left free at the right, and the size taken where none is said.
+const MARGIN = 4
+const ROOM = { columns: 80, rows: 40 }
+const HINTS: Record<Drawing['form'], string> = {
+  full: '/termite to walk it full screen',
+  compact: 'shortened to fit · /termite for the whole diagram',
+  list: 'too large to draw here · /termite for the whole diagram',
+}
 
 const reasonOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
@@ -97,7 +111,6 @@ async function paths($: EngineInterface) {
 async function show(
   $: EngineInterface,
   file: string,
-  select?: string,
 ): Promise<Shown> {
   const { outcome } = await paths($)
   let diagram: Diagram
@@ -110,7 +123,7 @@ async function show(
   if (await $.fs.exists(outcome)) await $.fs.remove(outcome)
 
   const argv = [VIEWER, 'view', file, '--result', outcome]
-  if (select !== undefined) argv.push('--select', select)
+  if (diagram.select !== undefined) argv.push('--select', diagram.select)
   try {
     const ran = await $.process.run(argv, { terminal: true })
     if (ran.exitCode !== 0) {
@@ -134,6 +147,52 @@ async function show(
   }
 }
 
+/** The diagram as the viewer prints it in the room there is. */
+async function print(
+  $: EngineInterface,
+  input: Record<string, unknown>,
+  room: { columns: number; rows: number },
+): Promise<Drawing> {
+  const argv = [VIEWER, 'print', '-', '--json']
+  argv.push('--width', String(Math.max(room.columns - MARGIN, 1)))
+  argv.push('--height', String(room.rows))
+  if (typeof input.select === 'string') argv.push('--select', input.select)
+  const ran = await $.process.run(argv, { stdin: textOf(input) })
+  if (ran.exitCode !== 0) throw new Error(ran.stderr.trim())
+
+  return JSON.parse(ran.stdout)
+}
+
+const textOf = ({
+  title,
+  direction,
+  nodes,
+  edges,
+  select,
+}: Record<string, unknown>): string =>
+  JSON.stringify({ title, direction, nodes, edges, select })
+
+const drawn = (
+  { Box, Text }: Elements['terminal'],
+  title: string,
+  drawing: Drawing,
+) => (
+  <Box flexDirection="column" marginTop={1}>
+    <Text bold>{title}</Text>
+    <Text wrap="truncate-end">
+      {drawing.lines.flatMap((line, at) => [
+        at > 0 ? '\n' : '',
+        ...line.map(run => (
+          <Text color={run.color} bold={run.bold}>
+            {run.text}
+          </Text>
+        )),
+      ])}
+    </Text>
+    <Text dimColor>{HINTS[drawing.form]}</Text>
+  </Box>
+)
+
 const nameOf = (diagram: Diagram, id: string): string => {
   const label = diagram.nodes.find(node => node.id === id)?.label
 
@@ -141,6 +200,9 @@ const nameOf = (diagram: Diagram, id: string): string => {
 }
 
 export const register: Register = on => {
+  // A row is drawn again and again; the same call in the same room is the same.
+  const drawings = new Map<string, Drawing>()
+
   on('session.start', async ($, e, next) => {
     await $.tool.register({
       name: 'show',
@@ -152,7 +214,7 @@ export const register: Register = on => {
     })
     await $.command.register({
       name: 'termite',
-      description: 'Open the last diagram again, or a diagram JSON file',
+      description: 'Walk the last diagram full screen, or a diagram JSON file',
       argumentHint: '[file.json]',
     })
 
@@ -160,14 +222,11 @@ export const register: Register = on => {
   })
 
   on('tool.run', { tool: TOOL }, async ($, e) => {
-    const { title, direction, nodes, edges, select } = e as Record<
-      string,
-      unknown
-    >
-    const text = JSON.stringify({ title, direction, nodes, edges })
+    const input = e as Record<string, unknown>
+    const text = textOf(input)
 
-    // The viewer judges the diagram first, where its words can come back:
-    // with the terminal handed over, nothing it prints is read.
+    // The viewer judges the diagram here, where its words reach the model: the
+    // drawing is made later, by the row.
     let checked
     try {
       checked = await $.process.run([VIEWER, 'check', '-'], { stdin: text })
@@ -182,28 +241,69 @@ export const register: Register = on => {
 
     const { diagram: file } = await paths($)
     await $.fs.write(file, text)
-    const shown = await show(
-      $,
-      file,
-      typeof select === 'string' ? select : undefined,
-    )
-    if (!shown.isShown) {
-      const words = `The diagram is saved, and the viewer could not open here (${shown.reason}). The person opens it with /termite.`
-
-      return { result: words }
-    }
-
-    const { outcome, diagram } = shown
-    const words =
-      outcome.action === 'pick'
-        ? `The person walked the diagram and picked ${nameOf(diagram, outcome.selected)} with Enter: go on from that node. If their request does not say what they want of it, ask.`
-        : `The person looked at the diagram and closed it without picking a node; the last one selected was ${nameOf(diagram, outcome.selected)}. They reopen it with /termite.`
+    const isInTerminal = (await $.session.surfaces()).includes('terminal')
 
     // A registered tool's result is text: the engine refuses an object.
-    return { result: words }
+    return {
+      result: isInTerminal
+        ? 'The diagram is drawn in the conversation, where the person sees it: do not draw it again in text. They walk it full screen with /termite.'
+        : 'The diagram is saved, and only a terminal draws it: the person does not see it here. In a terminal, /termite opens it.',
+    }
   }).catch(() => ({
     deny: 'The termite mod failed while showing the diagram.',
   }))
+
+  // The input holds the whole diagram, so a resumed conversation draws it too.
+  on(
+    'ui.render',
+    { component: 'ToolUse', surface: 'terminal', props: { tool: TOOL } },
+    async ($, e, next) => {
+      const { tool_use_id, output, isErrored, isInterrupted } = e.props
+      // Until there is an output the input may still be arriving.
+      const isDone = output !== undefined && !isErrored && !isInterrupted
+      if (!isDone) return next(e)
+
+      const input = e.props.input as Record<string, unknown>
+      const room = {
+        columns: e.viewport?.columns ?? ROOM.columns,
+        rows: e.viewport?.rows ?? ROOM.rows,
+      }
+      const key = `${tool_use_id} ${room.columns}x${room.rows}`
+      const elements = $.ui.resolve(e)
+      try {
+        const drawing = drawings.get(key) ?? (await print($, input, room))
+        drawings.set(key, drawing)
+        const title = typeof input.title === 'string' ? input.title : 'Diagram'
+
+        return drawn(elements, title, drawing)
+      } catch {
+        const { Box, Text } = elements
+
+        // A viewer from before 0.2.0 cannot print to a width.
+        return (
+          <Box flexDirection="column">
+            {await next(e)}
+            <Text dimColor>
+              Could not draw the diagram here. Open it with /termite, or update
+              the viewer: {INSTALL}
+            </Text>
+          </Box>
+        )
+      }
+    },
+  )
+
+  // The words of the result are for the model; the row above has the drawing.
+  on(
+    'ui.render',
+    { component: 'ToolResult', surface: 'terminal', props: { tool: TOOL } },
+    ($, e, next) => {
+      if (e.props.isErrored) return next(e)
+      const { Box } = $.ui.resolve(e)
+
+      return <Box />
+    },
+  )
 
   on('command.run', { command: 'termite' }, async ($, e) => {
     const file = e.args.trim() || (await paths($)).diagram
