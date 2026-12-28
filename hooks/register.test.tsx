@@ -30,6 +30,7 @@ const typed = (args: string) =>
 
 const PRINTED = {
   form: 'compact',
+  title: null,
   lines: [[{ text: '● ', color: '#6eaafa' }, { text: 'API', bold: true }]],
 }
 const row = (columns: number, props = {}) =>
@@ -159,8 +160,14 @@ test('/termite opens a Mermaid file and names the node picked', async ($, on) =>
     value:
       e.path.endsWith('/flow.mmd')
         ? 'flowchart TD\n  api[API] --> db\n  %% detail api: Routes calls.'
-        : JSON.stringify({ action: 'pick', selected: 'api', label: 'API' }),
+        : JSON.stringify({ action: 'pick', selected: 'api', label: 'API', path: ['Shop'] }),
   }))
+  const drafts: string[] = []
+  on('prompt.fill', (_, e) => {
+    drafts.push(e.text)
+
+    return { isFilled: true }
+  })
   on('process.run', (_, e) => {
     runs.push(e.argv)
 
@@ -169,7 +176,8 @@ test('/termite opens a Mermaid file and names the node picked', async ($, on) =>
 
   const answer = await $.command.run(typed('flow.mmd'))
 
-  expect(answer.text).toBe('Picked "API" (id api) in the diagram.')
+  expect(answer.text).toBe('Picked "API" (id api, inside Shop) in the diagram.')
+  expect(drafts).toEqual(['About "API", inside Shop: '])
   expect(runs.map(argv => argv.slice(0, 3))).toEqual([
     ['termite', 'check', 'flow.mmd'],
     ['termite', 'view', 'flow.mmd'],
@@ -236,4 +244,80 @@ test('the counts of an entity relationship reach the viewer', async ($, on) => {
 
   expect(JSON.stringify(inputs)).toContain('0..*')
   await ui.unmount()
+})
+
+const block = (source: string, isClosed: boolean) =>
+  ({
+    plugin: 'termite',
+    surface: 'terminal',
+    component: 'CodeBlock',
+    viewport: { columns: 100, rows: 50 },
+    props: { language: 'mermaid', source, isClosed },
+  }) as const
+
+test('a Mermaid block in a reply is drawn once it is whole', async ($, on) => {
+  const inputs: unknown[] = []
+  on('process.run', (_, e) => {
+    inputs.push(e.init?.stdin)
+    const stdout = JSON.stringify({ ...PRINTED, title: 'Trip' })
+
+    return { value: { ...ran(0).value, stdout } }
+  })
+
+  const open = await $.ui.mount(block('', false))
+  expect(JSON.stringify(await open.find({ type: 'Text' }))).toContain('Drawing a diagram')
+  expect(inputs).toEqual([])
+  await open.unmount()
+
+  const closed = await $.ui.mount(block('mindmap\n  Trip', true))
+  const text = JSON.stringify(await closed.find({ type: 'Box' }))
+  expect(text).toContain('API')
+  expect(text).toContain('Trip')
+  expect(inputs).toEqual(['mindmap\n  Trip'])
+  await closed.unmount()
+})
+
+test('a block the viewer cannot read stays as it was written', async ($, on) => {
+  on('process.run', () => ran(1, 'Error: termite draws `flowchart`'))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>the source</Text>
+  })
+
+  const ui = await $.ui.mount(block('journey\n  title Day', true))
+
+  expect(JSON.stringify(await ui.find({ type: 'Text' }))).toContain('the source')
+  await ui.unmount()
+})
+
+test('/termite opens the last diagram of a reply', async ($, on) => {
+  const files = new Map<string, string>()
+  on('session.id', () => ({ value: 'abc' }))
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
+  on('fs.write', (_, e) => {
+    files.set(e.path, e.text)
+
+    return { value: undefined }
+  })
+  on('process.run', (_, e) =>
+    ran(String(e.init?.stdin).startsWith('journey') ? 1 : 0),
+  )
+  const reply = async (text: string) => {
+    const content = [{ type: 'text' as const, text }]
+    await $.session.append({
+      message: { type: 'assistant', role: 'assistant', content },
+      door: 'response',
+      origin: { kind: 'model', model: 'claude-opus-5-6' },
+      uuid: crypto.randomUUID(),
+    })
+  }
+
+  await reply('No diagram here, only `mermaid`.')
+  expect(files.size).toBe(0)
+  await reply('```mermaid\npie\n"a" : 1\n```\nand\n```mermaid\ngraph TD\na-->b\n```\ndone')
+  await reply('```mermaid\njourney\n```')
+  expect([...files]).toEqual([
+    ['/home/me/.cache/termite/abc.json', 'graph TD\na-->b\n'],
+  ])
 })

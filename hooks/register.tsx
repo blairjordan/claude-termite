@@ -20,7 +20,9 @@ const DESCRIPTION = [
   'decision, step) and a detail of one to three sentences, which only the',
   'full-screen viewer shows, beside the selected node. Give a table its columns',
   'as rows, and in an entity relationship diagram give each edge from_count and',
-  'to_count. Keep to about 25 nodes: split a larger system into several diagrams.',
+  'to_count. Keep to about 25 nodes: where a part of a larger system has workings',
+  'of its own, put them in a diagram inside its node, which the person opens in',
+  'the viewer. A mermaid code block in a reply is drawn for the person as well.',
 ].join(' ')
 
 const SCHEMA = {
@@ -30,11 +32,13 @@ const SCHEMA = {
       type: 'string',
       description: [
         'The diagram as Mermaid, in place of nodes and edges: sequenceDiagram,',
-        'stateDiagram-v2, classDiagram, gitGraph, pie, xychart-beta, flowchart or',
-        'erDiagram. Lines such as',
+        'stateDiagram-v2, classDiagram, gitGraph, pie, xychart-beta, mindmap,',
+        'timeline, gantt, flowchart or erDiagram. Lines such as',
         '`%% detail <id>: text` are shown beside what is selected. The ids of a',
         "sequence are its participants, `message 1` and so on, and `note 1`; a",
-        "commit has its own id, and a slice or a category its label.",
+        "commit has its own id, and a slice or a category its label. A diagram",
+        'inside a node goes between the lines `%% inside <id>` and',
+        '`%% end inside`, each line of it after `%%`.',
       ].join(' '),
     },
     title: { type: 'string', description: 'A few words naming the diagram.' },
@@ -65,6 +69,11 @@ const SCHEMA = {
           detail: {
             type: 'string',
             description: 'Shown beside the diagram while the node is selected.',
+          },
+          inside: {
+            type: ['object', 'string'],
+            description:
+              'A diagram of its own that the person opens from this node: an object with title, direction, nodes and edges as here, or Mermaid.',
           },
           rows: {
             type: 'array',
@@ -115,20 +124,33 @@ const SCHEMA = {
   },
 }
 
-type Outcome = { action: 'pick' | 'close'; selected: string; label: string }
+type Outcome = {
+  action: 'pick' | 'close'
+  selected: string
+  label: string
+  /** The nodes opened on the way to this one. */
+  path: string[]
+}
 type Shown =
   | { isShown: true; outcome: Outcome }
   | { isShown: false; reason: string }
 
 /** What `termite print --json` writes. */
 type Run = { text: string; color?: string; bold?: boolean }
-type Drawing = { form: 'full' | 'compact' | 'list'; lines: Run[][] }
+type Drawing = {
+  form: 'full' | 'compact' | 'list'
+  title: string | null
+  lines: Run[][]
+}
+type Room = { columns: number; rows: number }
 
 // Cells left free at the right, and the size taken where none is said.
 const MARGIN = 4
-const ROOM = { columns: 80, rows: 40 }
+const ROOM: Room = { columns: 80, rows: 40 }
+// Drawings kept to draw a row again, the oldest going first.
+const KEPT = 200
 const HINTS: Record<Drawing['form'], string> = {
-  full: '/termite to walk it full screen',
+  full: '/termite to walk the last diagram full screen',
   compact: 'shortened to fit · /termite for the whole diagram',
   list: 'too large to draw here · /termite for the whole diagram',
 }
@@ -195,17 +217,41 @@ async function show(
 /** The diagram as the viewer prints it in the room there is. */
 async function print(
   $: EngineInterface,
-  input: Record<string, unknown>,
-  room: { columns: number; rows: number },
+  text: string,
+  select: unknown,
+  room: Room,
 ): Promise<Drawing> {
   const argv = [VIEWER, 'print', '-', '--json']
   argv.push('--width', String(Math.max(room.columns - MARGIN, 1)))
   argv.push('--height', String(room.rows))
-  if (typeof input.select === 'string') argv.push('--select', input.select)
-  const ran = await $.process.run(argv, { stdin: textOf(input) })
+  if (typeof select === 'string') argv.push('--select', select)
+  const ran = await $.process.run(argv, { stdin: text })
   if (ran.exitCode !== 0) throw new Error(ran.stderr.trim())
 
   return JSON.parse(ran.stdout)
+}
+
+// A row is drawn again and again; the same text in the same room is the same.
+const drawings = new Map<string, Drawing>()
+
+/** The diagram as it was last printed for this room, or printed now. */
+async function draw(
+  $: EngineInterface,
+  text: string,
+  select: unknown,
+  viewport: Partial<Room> | undefined,
+): Promise<Drawing> {
+  const room = {
+    columns: viewport?.columns ?? ROOM.columns,
+    rows: viewport?.rows ?? ROOM.rows,
+  }
+  const key = JSON.stringify([room, select, text])
+  const drawing = drawings.get(key) ?? (await print($, text, select, room))
+  drawings.set(key, drawing)
+  const [oldest] = drawings.keys()
+  if (drawings.size > KEPT && oldest !== undefined) drawings.delete(oldest)
+
+  return drawing
 }
 
 /** What the viewer reads: the Mermaid as it is, or the rest as JSON. */
@@ -221,13 +267,19 @@ const textOf = ({
     ? mermaid
     : JSON.stringify({ title, direction, nodes, edges, select })
 
+/** The last Mermaid block of a reply, outside any list or quote. */
+const lastMermaid = (reply: string): string | undefined =>
+  [...reply.matchAll(/^(`{3,}|~{3,})mermaid\b[^\n]*\n([\s\S]*?)^\1[`~]*[ \t]*$/gim)]
+    .map(match => match[2])
+    .at(-1)
+
 const drawn = (
   { Box, Text }: Elements['terminal'],
-  title: string,
+  title: string | null,
   drawing: Drawing,
 ) => (
   <Box flexDirection="column" marginTop={1}>
-    <Text bold>{title}</Text>
+    {title !== null && <Text bold>{title}</Text>}
     <Text wrap="truncate-end">
       {drawing.lines.flatMap((line, at) => [
         at > 0 ? '\n' : '',
@@ -243,9 +295,6 @@ const drawn = (
 )
 
 export const register: Register = on => {
-  // A row is drawn again and again; the same call in the same room is the same.
-  const drawings = new Map<string, Drawing>()
-
   on('session.start', async ($, e, next) => {
     await $.tool.register({
       name: 'show',
@@ -301,24 +350,18 @@ export const register: Register = on => {
     'ui.render',
     { component: 'ToolUse', surface: 'terminal', props: { tool: TOOL } },
     async ($, e, next) => {
-      const { tool_use_id, output, isErrored, isInterrupted } = e.props
+      const { output, isErrored, isInterrupted } = e.props
       // Until there is an output the input may still be arriving.
       const isDone = output !== undefined && !isErrored && !isInterrupted
       if (!isDone) return next(e)
 
       const input = e.props.input as Record<string, unknown>
-      const room = {
-        columns: e.viewport?.columns ?? ROOM.columns,
-        rows: e.viewport?.rows ?? ROOM.rows,
-      }
-      const key = `${tool_use_id} ${room.columns}x${room.rows}`
       const elements = $.ui.resolve(e)
       try {
-        const drawing = drawings.get(key) ?? (await print($, input, room))
-        drawings.set(key, drawing)
-        const title = typeof input.title === 'string' ? input.title : 'Diagram'
+        const drawing = await draw($, textOf(input), input.select, e.viewport)
+        const title = typeof input.title === 'string' ? input.title : drawing.title
 
-        return drawn(elements, title, drawing)
+        return drawn(elements, title ?? 'Diagram', drawing)
       } catch {
         const { Box, Text } = elements
 
@@ -335,6 +378,49 @@ export const register: Register = on => {
       }
     },
   )
+
+  // A Mermaid block in a reply is drawn as soon as its last line arrives.
+  on(
+    'ui.render',
+    { component: 'CodeBlock', surface: 'terminal', props: { language: 'mermaid' } },
+    async ($, e, next) => {
+      const elements = $.ui.resolve(e)
+      if (!e.props.isClosed) {
+        const { Text } = elements
+
+        return <Text dimColor>Drawing a diagram…</Text>
+      }
+      try {
+        const drawing = await draw($, e.props.source, undefined, e.viewport)
+
+        return drawn(elements, drawing.title, drawing)
+      } catch {
+        // One the viewer cannot read stays as it was written.
+        return next(e)
+      }
+    },
+  )
+
+  // And it is then the one that /termite opens.
+  on('session.append', async ($, e, next) => {
+    const kept = await next(e)
+    const { type, content } = e.message
+    if (type !== 'assistant' || e.agentId !== undefined) return kept
+    const mermaid = content
+      .map(block => (block.type === 'text' ? lastMermaid(String(block.text)) : undefined))
+      .findLast(found => found !== undefined)
+    if (mermaid === undefined) return kept
+    try {
+      const checked = await $.process.run([VIEWER, 'check', '-'], { stdin: mermaid })
+      if (checked.exitCode === 0) {
+        await $.fs.write((await paths($)).diagram, mermaid)
+      }
+    } catch {
+      // Without a viewer there is nothing to open it with.
+    }
+
+    return kept
+  })
 
   // The words of the result are for the model; the row above has the drawing.
   on(
@@ -373,13 +459,13 @@ export const register: Register = on => {
     if (!shown.isShown) {
       return { text: `The viewer could not open: ${shown.reason}` }
     }
-    const { action, selected, label } = shown.outcome
+    const { action, selected, label, path } = shown.outcome
+    if (action !== 'pick') return { text: 'Diagram closed.' }
 
-    return {
-      text:
-        action === 'pick'
-          ? `Picked "${label}" (id ${selected}) in the diagram.`
-          : 'Diagram closed.',
-    }
+    const inside = path.length > 0 ? `, inside ${path.join(' › ')}` : ''
+    // Most who pick something want to ask about it: they go on from here.
+    await $.prompt.fill({ text: `About "${label}"${inside}: `, mode: 'replace' })
+
+    return { text: `Picked "${label}" (id ${selected}${inside}) in the diagram.` }
   })
 }
