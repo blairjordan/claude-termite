@@ -4,7 +4,8 @@ const TOOL = 'mcp__termite__show'
 // The viewer is a separate program on the PATH: a Rust binary that lays the
 // diagram out and draws it, as pixels where the terminal can.
 const VIEWER = 'termite'
-const INSTALL = 'cargo install --git https://github.com/blairjordan/termite'
+const INSTALL =
+  'curl -fsSL https://raw.githubusercontent.com/blairjordan/termite/main/install.sh | sh (Windows: https://github.com/blairjordan/termite/releases)'
 
 const DESCRIPTION = [
   'Shows the person a diagram in the conversation: a flow, an entity',
@@ -16,7 +17,8 @@ const DESCRIPTION = [
   'short label, a kind (service, database, table, queue, client, external,',
   'decision, step) and a detail of one to three sentences, which only the',
   'full-screen viewer shows, beside the selected node. Give a table its columns',
-  'as rows. Keep to about 25 nodes: split a larger system into several diagrams.',
+  'as rows, and in an entity relationship diagram give each edge from_count and',
+  'to_count. Keep to about 25 nodes: split a larger system into several diagrams.',
 ].join(' ')
 
 const SCHEMA = {
@@ -64,6 +66,27 @@ const SCHEMA = {
           from: { type: 'string', description: 'A node id.' },
           to: { type: 'string', description: 'A node id.' },
           label: { type: 'string', description: 'One or two words.' },
+          from_count: {
+            type: 'string',
+            description:
+              'For an entity relationship: how many of `from` one `to` has, as 1, 0..1, 1..* or 0..*.',
+          },
+          to_count: {
+            type: 'string',
+            description: 'How many of `to` one `from` has, written the same way.',
+          },
+          arrow: {
+            type: 'string',
+            enum: ['forward', 'none', 'both'],
+            description:
+              'Which ends have an arrowhead: forward by default, none with counts.',
+          },
+          stroke: {
+            type: 'string',
+            enum: ['solid', 'dotted', 'thick'],
+            description:
+              'solid by default. dotted suits an optional or asynchronous link.',
+          },
         },
       },
     },
@@ -75,11 +98,9 @@ const SCHEMA = {
   },
 }
 
-type DiagramNode = { id: string; label?: string }
-type Diagram = { title?: string; nodes: DiagramNode[]; select?: string }
-type Outcome = { action: 'pick' | 'close'; selected: string }
+type Outcome = { action: 'pick' | 'close'; selected: string; label: string }
 type Shown =
-  | { isShown: true; outcome: Outcome; diagram: Diagram }
+  | { isShown: true; outcome: Outcome }
   | { isShown: false; reason: string }
 
 /** What `termite print --json` writes. */
@@ -107,15 +128,26 @@ async function paths($: EngineInterface) {
   return { diagram: `${base}.json`, outcome: `${base}.outcome.json` }
 }
 
+/** The node a JSON diagram asks to start on. A Mermaid one has no such field. */
+const selectOf = (text: string): string | undefined => {
+  try {
+    const { select } = JSON.parse(text)
+
+    return typeof select === 'string' ? select : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Hands the terminal to the viewer and reads back what the person did. */
 async function show(
   $: EngineInterface,
   file: string,
 ): Promise<Shown> {
   const { outcome } = await paths($)
-  let diagram: Diagram
+  let select: string | undefined
   try {
-    diagram = JSON.parse(await $.fs.read(file))
+    select = selectOf(await $.fs.read(file))
   } catch (error) {
     return { isShown: false, reason: `cannot read ${file}: ${reasonOf(error)}` }
   }
@@ -123,18 +155,14 @@ async function show(
   if (await $.fs.exists(outcome)) await $.fs.remove(outcome)
 
   const argv = [VIEWER, 'view', file, '--result', outcome]
-  if (diagram.select !== undefined) argv.push('--select', diagram.select)
+  if (select !== undefined) argv.push('--select', select)
   try {
     const ran = await $.process.run(argv, { terminal: true })
     if (ran.exitCode !== 0) {
       return { isShown: false, reason: `the viewer exited ${ran.exitCode}` }
     }
 
-    return {
-      isShown: true,
-      outcome: JSON.parse(await $.fs.read(outcome)),
-      diagram,
-    }
+    return { isShown: true, outcome: JSON.parse(await $.fs.read(outcome)) }
   } catch (error) {
     // The terminal is refused while a remote client drives the session:
     // naming who is attached says whether that is why.
@@ -193,12 +221,6 @@ const drawn = (
   </Box>
 )
 
-const nameOf = (diagram: Diagram, id: string): string => {
-  const label = diagram.nodes.find(node => node.id === id)?.label
-
-  return label === undefined ? `"${id}"` : `"${label}" (id ${id})`
-}
-
 export const register: Register = on => {
   // A row is drawn again and again; the same call in the same room is the same.
   const drawings = new Map<string, Drawing>()
@@ -214,8 +236,8 @@ export const register: Register = on => {
     })
     await $.command.register({
       name: 'termite',
-      description: 'Walk the last diagram full screen, or a diagram JSON file',
-      argumentHint: '[file.json]',
+      description: 'Walk the last diagram full screen, or a Mermaid or JSON file',
+      argumentHint: '[file.mmd | file.json]',
     })
 
     return next(e)
@@ -315,16 +337,27 @@ export const register: Register = on => {
             : `No file at ${file}.`,
       }
     }
+    // The viewer says what is wrong with a file on a screen that is then gone.
+    try {
+      const checked = await $.process.run([VIEWER, 'check', file])
+      if (checked.exitCode !== 0) {
+        return { text: `Cannot draw ${file}. ${checked.stderr.trim()}` }
+      }
+    } catch (error) {
+      return {
+        text: `The termite viewer did not start (${reasonOf(error)}). Install it with: ${INSTALL}`,
+      }
+    }
     const shown = await show($, file)
     if (!shown.isShown) {
       return { text: `The viewer could not open: ${shown.reason}` }
     }
-    const { outcome, diagram } = shown
+    const { action, selected, label } = shown.outcome
 
     return {
       text:
-        outcome.action === 'pick'
-          ? `Picked ${nameOf(diagram, outcome.selected)} in the diagram.`
+        action === 'pick'
+          ? `Picked "${label}" (id ${selected}) in the diagram.`
           : 'Diagram closed.',
     }
   })
