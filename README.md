@@ -12,7 +12,8 @@ diagram does not fit your terminal, it is turned or broken over more rows, then
 drawn with wrapped labels, and only then written as a list.
 
 Claude can draw flows with groups, entity relationships, sequences, states,
-classes, git graphs, mind maps, timelines, Gantt charts, pies and XY charts.
+classes, C4 architecture, git graphs, mind maps, timelines, Gantt charts, kanban
+boards, treemaps, quadrant charts, pies and XY charts.
 
 A `mermaid` code block in a reply is drawn too, as soon as its last line
 arrives. `/copy` still gives the source, and a diagram of a kind the viewer does
@@ -33,7 +34,7 @@ conversation a diagram is always characters.
 
 ## Install
 
-The viewer is a separate program that must be on your `PATH`, version 0.5.0 or
+The viewer is a separate program that must be on your `PATH`, version 0.6.0 or
 later. On Linux and macOS:
 
     curl -fsSL https://raw.githubusercontent.com/blairjordan/termite/main/install.sh | sh
