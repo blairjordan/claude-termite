@@ -19,6 +19,15 @@ const ran = (exitCode: number, stderr = '') => ({
   },
 })
 
+/** `/termite` as the person types it. */
+const typed = (args: string) =>
+  ({
+    command: 'termite',
+    args,
+    origin: { kind: 'composer' },
+    presentation: { isFullscreen: false, columns: 100 },
+  }) as const
+
 const PRINTED = {
   form: 'compact',
   lines: [[{ text: '● ', color: '#6eaafa' }, { text: 'API', bold: true }]],
@@ -124,7 +133,7 @@ test('a viewer too old to print to a width says how to update', async ($, on) =>
   const text = JSON.stringify(await ui.find({ type: 'Box' }))
 
   expect(text).toContain('the usual row')
-  expect(text).toContain('cargo install')
+  expect(text).toContain('install.sh')
   await ui.unmount()
 })
 
@@ -139,4 +148,64 @@ test('a diagram the viewer refuses is denied in its words', async ($, on) => {
 
   expect(answer.isError).toBe(true)
   expect(answer.text).toContain('two nodes share the id')
+})
+
+test('/termite opens a Mermaid file and names the node picked', async ($, on) => {
+  const runs: (readonly string[])[] = []
+  on('session.id', () => ({ value: 'abc' }))
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
+  on('fs.exists', (_, e) => ({ value: e.path.endsWith('/flow.mmd') }))
+  on('fs.read', (_, e) => ({
+    value:
+      e.path.endsWith('/flow.mmd')
+        ? 'flowchart TD\n  api[API] --> db\n  %% detail api: Routes calls.'
+        : JSON.stringify({ action: 'pick', selected: 'api', label: 'API' }),
+  }))
+  on('process.run', (_, e) => {
+    runs.push(e.argv)
+
+    return ran(0)
+  })
+
+  const answer = await $.command.run(typed('flow.mmd'))
+
+  expect(answer.text).toBe('Picked "API" (id api) in the diagram.')
+  expect(runs.map(argv => argv.slice(0, 3))).toEqual([
+    ['termite', 'check', 'flow.mmd'],
+    ['termite', 'view', 'flow.mmd'],
+  ])
+  expect(runs[1]).not.toContain('--select')
+})
+
+test('/termite says why a file cannot be drawn', async ($, on) => {
+  const runs: (readonly string[])[] = []
+  on('session.id', () => ({ value: 'abc' }))
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
+  on('fs.exists', () => ({ value: true }))
+  on('process.run', (_, e) => {
+    runs.push(e.argv)
+
+    return ran(1, 'Error: line 1: termite draws `flowchart` and `erDiagram`')
+  })
+
+  const answer = await $.command.run(typed('seq.mmd'))
+
+  expect(answer.text).toContain('termite draws `flowchart`')
+  expect(runs.length).toBe(1)
+})
+
+test('the counts of an entity relationship reach the viewer', async ($, on) => {
+  const inputs: unknown[] = []
+  on('process.run', (_, e) => {
+    inputs.push(e.init?.stdin)
+
+    return { value: { ...ran(0).value, stdout: JSON.stringify(PRINTED) } }
+  })
+  const edge = { from: 'api', to: 'db', from_count: '1', to_count: '0..*' }
+
+  const ui = await $.ui.mount(row(90, { input: { ...DIAGRAM, edges: [edge] } }))
+  await ui.find({ type: 'Box' })
+
+  expect(JSON.stringify(inputs)).toContain('0..*')
+  await ui.unmount()
 })
