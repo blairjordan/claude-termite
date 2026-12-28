@@ -194,6 +194,34 @@ test('/termite says why a file cannot be drawn', async ($, on) => {
   expect(runs.length).toBe(1)
 })
 
+test('a Mermaid diagram reaches the viewer as it was written', async ($, on) => {
+  const mermaid = 'sequenceDiagram\n  web->>api: ask\n  %% detail message 1: Once a day.'
+  const files = new Map<string, string>()
+  let checked: string | undefined
+  on('tool.register', () => ({ value: { tool: TOOL } }))
+  on('command.register', () => ({ value: { command: 'termite' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 'abc' }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
+  on('fs.write', (_, e) => {
+    files.set(e.path, e.text)
+
+    return { value: undefined }
+  })
+  on('process.run', (_, e) => {
+    checked = e.init?.stdin as string
+
+    return ran(0)
+  })
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: TOOL, title: 'Asking', mermaid })
+
+  expect(checked).toBe(mermaid)
+  expect([...files.values()]).toEqual([mermaid])
+})
+
 test('the counts of an entity relationship reach the viewer', async ($, on) => {
   const inputs: unknown[] = []
   on('process.run', (_, e) => {

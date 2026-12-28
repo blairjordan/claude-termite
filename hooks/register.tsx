@@ -10,10 +10,12 @@ const INSTALL =
 const DESCRIPTION = [
   'Shows the person a diagram in the conversation: a flow, an entity',
   'relationship diagram, a service architecture, a state machine, a dependency',
-  'graph. Call it when they ask to see, show, draw, map or visualise how things',
-  'connect, instead of drawing boxes in text. It returns at once. In a narrow',
-  'terminal a large diagram is drawn with less in it. The person types /termite',
-  'to walk the whole diagram full screen with the arrow keys. Give every node a',
+  'graph, a sequence of messages, a git graph, a pie or an XY chart. Call it when',
+  'they ask to see, show, draw, map or visualise how things connect or what',
+  'happens in which order, instead of drawing it in text. It returns at once. In',
+  'a narrow terminal a large diagram is drawn with less in it. The person types',
+  '/termite to walk the whole diagram full screen with the arrow keys. Give nodes',
+  'and edges for boxes and links, or `mermaid` for the rest. Give every node a',
   'short label, a kind (service, database, table, queue, client, external,',
   'decision, step) and a detail of one to three sentences, which only the',
   'full-screen viewer shows, beside the selected node. Give a table its columns',
@@ -23,8 +25,17 @@ const DESCRIPTION = [
 
 const SCHEMA = {
   type: 'object',
-  required: ['nodes'],
   properties: {
+    mermaid: {
+      type: 'string',
+      description: [
+        'The diagram as Mermaid, in place of nodes and edges: sequenceDiagram,',
+        'gitGraph, pie, xychart-beta, flowchart or erDiagram. Lines such as',
+        '`%% detail <id>: text` are shown beside what is selected. The ids of a',
+        "sequence are its participants, `message 1` and so on, and `note 1`; a",
+        "commit has its own id, and a slice or a category its label.",
+      ].join(' '),
+    },
     title: { type: 'string', description: 'A few words naming the diagram.' },
     direction: {
       type: 'string',
@@ -45,6 +56,11 @@ const SCHEMA = {
           },
           label: { type: 'string', description: 'What the box says.' },
           kind: { type: 'string', description: 'Picks the colour.' },
+          group: {
+            type: 'string',
+            description:
+              'Nodes with the same group are drawn in a box of that name, such as a team or a network.',
+          },
           detail: {
             type: 'string',
             description: 'Shown beside the diagram while the node is selected.',
@@ -191,14 +207,18 @@ async function print(
   return JSON.parse(ran.stdout)
 }
 
+/** What the viewer reads: the Mermaid as it is, or the rest as JSON. */
 const textOf = ({
+  mermaid,
   title,
   direction,
   nodes,
   edges,
   select,
 }: Record<string, unknown>): string =>
-  JSON.stringify({ title, direction, nodes, edges, select })
+  typeof mermaid === 'string'
+    ? mermaid
+    : JSON.stringify({ title, direction, nodes, edges, select })
 
 const drawn = (
   { Box, Text }: Elements['terminal'],
