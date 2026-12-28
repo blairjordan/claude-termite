@@ -12,12 +12,18 @@ diagram does not fit your terminal, it is turned or broken over more rows, then
 drawn with wrapped labels, and only then written as a list.
 
 Claude can draw flows with groups, entity relationships, sequences, states,
-classes, git graphs, pies and XY charts.
+classes, git graphs, mind maps, timelines, Gantt charts, pies and XY charts.
+
+A `mermaid` code block in a reply is drawn too, as soon as its last line
+arrives. `/copy` still gives the source, and a diagram of a kind the viewer does
+not know stays as text.
 
 `/termite` opens the last diagram in the
 [termite](https://github.com/blairjordan/termite) viewer, full screen. Arrow
 keys move between nodes, a panel shows the selected node's detail, and `q`
-closes. `/termite file.mmd` opens a Mermaid diagram, and `/termite file.json` a
+closes. A node marked `[+]` opens into a diagram of its own with enter, and esc
+goes back. Picking a node (enter, or space on one that opens) puts it in your
+prompt, so that you can go on and ask about it. `/termite file.mmd` opens a Mermaid diagram, and `/termite file.json` a
 JSON one. A Mermaid file can carry the
 [details the panel shows](https://github.com/blairjordan/termite#mermaid).
 
@@ -27,7 +33,7 @@ conversation a diagram is always characters.
 
 ## Install
 
-The viewer is a separate program that must be on your `PATH`, version 0.4.0 or
+The viewer is a separate program that must be on your `PATH`, version 0.5.0 or
 later. On Linux and macOS:
 
     curl -fsSL https://raw.githubusercontent.com/blairjordan/termite/main/install.sh | sh
