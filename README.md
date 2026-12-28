@@ -11,8 +11,8 @@ in the conversation, in colour, without stopping Claude. Where the whole
 diagram does not fit your terminal, it is turned or broken over more rows, then
 drawn with wrapped labels, and only then written as a list.
 
-Claude can draw flows with groups, entity relationships, sequences, git graphs,
-pies and XY charts.
+Claude can draw flows with groups, entity relationships, sequences, states,
+classes, git graphs, pies and XY charts.
 
 `/termite` opens the last diagram in the
 [termite](https://github.com/blairjordan/termite) viewer, full screen. Arrow

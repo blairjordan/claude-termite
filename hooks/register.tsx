@@ -10,8 +10,8 @@ const INSTALL =
 const DESCRIPTION = [
   'Shows the person a diagram in the conversation: a flow, an entity',
   'relationship diagram, a service architecture, a state machine, a dependency',
-  'graph, a sequence of messages, a git graph, a pie or an XY chart. Call it when',
-  'they ask to see, show, draw, map or visualise how things connect or what',
+  'graph, a sequence of messages, a git graph, classes, a pie or an XY chart. Call',
+  'it when they ask to see, show, draw, map or visualise how things connect or what',
   'happens in which order, instead of drawing it in text. It returns at once. In',
   'a narrow terminal a large diagram is drawn with less in it. The person types',
   '/termite to walk the whole diagram full screen with the arrow keys. Give nodes',
@@ -30,7 +30,8 @@ const SCHEMA = {
       type: 'string',
       description: [
         'The diagram as Mermaid, in place of nodes and edges: sequenceDiagram,',
-        'gitGraph, pie, xychart-beta, flowchart or erDiagram. Lines such as',
+        'stateDiagram-v2, classDiagram, gitGraph, pie, xychart-beta, flowchart or',
+        'erDiagram. Lines such as',
         '`%% detail <id>: text` are shown beside what is selected. The ids of a',
         "sequence are its participants, `message 1` and so on, and `note 1`; a",
         "commit has its own id, and a slice or a category its label.",
