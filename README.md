@@ -3,7 +3,7 @@
 A Claude Code plugin: diagrams Claude draws in the conversation, which you can
 open full screen and walk with the arrow keys.
 
-![Claude draws an order flow in the conversation, then /termite opens it full screen and the arrow keys move between nodes](docs/demo.gif)
+![Claude draws checkout. The user opens an ERD of orders, line items and payments, then selects a retry in the payment sequence and asks Claude about duplicate charges.](docs/demo.gif)
 
 Ask Claude to show a flow, an entity relationship diagram or a service
 architecture. The plugin gives Claude a `show` tool, and the diagram appears
