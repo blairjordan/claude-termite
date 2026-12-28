@@ -33,7 +33,10 @@ const SCHEMA = {
       description: [
         'The diagram as Mermaid, in place of nodes and edges: sequenceDiagram,',
         'stateDiagram-v2, classDiagram, gitGraph, pie, xychart-beta, mindmap,',
-        'timeline, gantt, flowchart or erDiagram. Lines such as',
+        'timeline, gantt, kanban, treemap-beta, quadrantChart, C4Context and its',
+        'kin, flowchart or erDiagram. A treemap suits what takes up space, and its',
+        'sections open by themselves. C4 suits a software system, each level',
+        'inside a node of the one above. Lines such as',
         '`%% detail <id>: text` are shown beside what is selected. The ids of a',
         "sequence are its participants, `message 1` and so on, and `note 1`; a",
         "commit has its own id, and a slice or a category its label. A diagram",
@@ -92,6 +95,11 @@ const SCHEMA = {
           from: { type: 'string', description: 'A node id.' },
           to: { type: 'string', description: 'A node id.' },
           label: { type: 'string', description: 'One or two words.' },
+          detail: {
+            type: 'string',
+            description:
+              'Shown beside the diagram while a node it joins is selected, such as the protocol.',
+          },
           from_count: {
             type: 'string',
             description:
